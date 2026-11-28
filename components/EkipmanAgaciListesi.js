@@ -4,8 +4,9 @@ import { istekAt } from "../lib/api";
 /**
  * Ekipman Oluştur sayfasındaki "Bu konumdaki ekipmanlar" listesi.
  *
- * - Seçili klasörün (ve TÜM alt klasörlerinin) ekipmanlarını, alt klasör
- *   yoluna göre gruplanmış ve katlanabilir şekilde gösterir. Klasör seçili
+ * - Seçili klasörün (ve TÜM alt klasörlerinin) ekipmanlarını, seçili konumun BİR
+ *   ALT DÜZEYİNE (ör. sistem) göre gruplanmış ve katlanabilir şekilde gösterir;
+ *   her ekipmanın altında o gruptan sonraki yol küçük yazıyla görünür. Klasör seçili
  *   değilse santraldeki tüm ekipmanlar gelir; hiçbir klasöre bağlı olmayan
  *   ekipmanlar ayrı bir "Konumsuz ekipmanlar" grubunda uyarıyla gösterilir.
  * - Bir ekipmana tıklayınca altında o ekipmanın bakım planları (şablon,
@@ -36,9 +37,16 @@ function tarihGoster(deger) {
 function aramaEslesirMi(ekipman, arama) {
   if (!arama.trim()) return true;
   const aranan = arama.trim().toLocaleLowerCase("tr-TR");
-  return [ekipman.ad, ekipman.tip, ekipman.unite_no]
+  return [ekipman.ad, ekipman.tip, ekipman.unite_no, ekipman.alt_yol]
     .filter(Boolean)
     .some((alan) => String(alan).toLocaleLowerCase("tr-TR").includes(aranan));
+}
+
+// alt_yol "A > B > C"  ->  grup: "A" (seçili konumun bir alt düzeyi), kalan: "B › C"
+function yolBol(altYol) {
+  if (!altYol) return { grup: "", kalan: "" };
+  const parcalar = altYol.split(" > ");
+  return { grup: parcalar[0], kalan: parcalar.slice(1).join(" › ") };
 }
 
 export default function EkipmanAgaciListesi({ santralId, klasorId, kokEtiketi, yenilemeAnahtari }) {
@@ -91,6 +99,7 @@ export default function EkipmanAgaciListesi({ santralId, klasorId, kokEtiketi, y
 
   function ekipmanSatiri(ekipman) {
     const acik = acikEkipmanId === ekipman.ekipman_id;
+    const { kalan } = yolBol(ekipman.alt_yol);
     const plan = planlar[ekipman.ekipman_id];
     return (
       <div key={ekipman.ekipman_id} style={{ marginLeft: "14px", marginBottom: "4px" }}>
@@ -104,7 +113,8 @@ export default function EkipmanAgaciListesi({ santralId, klasorId, kokEtiketi, y
           {ekipman.ad}
           <span className="gorevAlt">
             {" "}
-            — {ekipman.tip} · {Number(ekipman.plan_sayisi)} aktif plan
+            — {kalan ? `${kalan} · ` : ""}
+            {ekipman.tip} · {Number(ekipman.plan_sayisi)} aktif plan
           </span>
           {ekipman.durum === "HURDA" && (
             <span className="rozet rozet-GECIKTI" style={{ marginLeft: 8 }}>
@@ -162,7 +172,7 @@ export default function EkipmanAgaciListesi({ santralId, klasorId, kokEtiketi, y
   // Sunucu zaten alt_yol'a göre sıralı gönderiyor; Map ekleme sırasını korur.
   const gruplar = new Map();
   for (const e of filtreli) {
-    const anahtar = e.alt_yol || "";
+    const anahtar = yolBol(e.alt_yol).grup;
     if (!gruplar.has(anahtar)) gruplar.set(anahtar, []);
     gruplar.get(anahtar).push(e);
   }
