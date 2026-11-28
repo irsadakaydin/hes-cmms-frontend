@@ -82,7 +82,9 @@ export default function BakimPlaniOlusturSayfasi() {
         setEkipmanlar(e.veri);
         setTumSablonlar(sb.veri);
         setAtanabilirKullanicilar(ak.veri);
-        return e.veri;
+        // Taze yüklenen listeleri çağırana da veriyoruz: çağıran, state'in yeniden
+        // çizilmesini beklemeden (eski/boş state'i görmeden) bunları kullanabilsin.
+        return { ekipmanlar: e.veri, tumSablonlar: sb.veri };
       } catch (err) {
         setHata(err.message);
       }
@@ -100,9 +102,9 @@ export default function BakimPlaniOlusturSayfasi() {
     if (!santral_id) return;
     setGeriDonusdenGeldi(true);
     (async () => {
-      const ekipmanListesi = await santralSecildi(santral_id);
-      if (ekipman_id && ekipmanListesi) {
-        await ekipmanSecildiRef.current(ekipman_id, sablon_id);
+      const taze = await santralSecildi(santral_id);
+      if (ekipman_id && taze) {
+        await ekipmanSecildiRef.current(ekipman_id, sablon_id, taze);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,11 +115,15 @@ export default function BakimPlaniOlusturSayfasi() {
   // eşleşme kimlik (ID) bazlıdır, yazım hatası olamaz. Ekipmanın klasör
   // bağlantısı yoksa (eski kayıt), eski "Ekipman Tipi" metin eşleştirmesine
   // düşer.
-  async function ekipmanSecildi(ekipmanId, oncedenSecilecekSablonId) {
+  async function ekipmanSecildi(ekipmanId, oncedenSecilecekSablonId, taze) {
     setTaslak((t) => ({ ...t, ekipman_id: ekipmanId, sablon_id: "" }));
     setEkipmanSablonlari(null);
     if (!ekipmanId) return;
-    const ek = (ekipmanlar || []).find((e) => e.ekipman_id === ekipmanId);
+    // Geri dönüşte state henüz yeniden çizilmemiş olabilir; bu yüzden çağıranın
+    // verdiği taze listeler varsa önce onlar kullanılır.
+    const ekipmanListesi = taze ? taze.ekipmanlar : ekipmanlar;
+    const sablonListesi = taze ? taze.tumSablonlar : tumSablonlar;
+    const ek = (ekipmanListesi || []).find((e) => e.ekipman_id === ekipmanId);
     if (ek && ek.klasor_id) {
       try {
         const veri = await istekAt(`/api/v1/klasorler/${ek.klasor_id}/sablonlar-alt-agacta`);
@@ -133,8 +139,14 @@ export default function BakimPlaniOlusturSayfasi() {
       }
     } else {
       // Eski (klasöre bağlı olmayan) ekipman — tip bazlı yedek eşleştirme
-      const eslesenler = (tumSablonlar || []).filter((sb) => ek && sb.ekipman_tipi === ek.tip);
+      const eslesenler = (sablonListesi || []).filter((sb) => ek && sb.ekipman_tipi === ek.tip);
       setEkipmanSablonlari(eslesenler);
+      if (oncedenSecilecekSablonId) {
+        const eslesen = eslesenler.find((s) => s.sablon_id === oncedenSecilecekSablonId);
+        if (eslesen) {
+          setTaslak((t) => ({ ...t, sablon_id: eslesen.sablon_id, periyot: eslesen.periyot_tipi }));
+        }
+      }
     }
   }
   const ekipmanSecildiRef = useRef(ekipmanSecildi);
