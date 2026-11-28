@@ -1,13 +1,40 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import { istekAt, tokenAl, yoneticiMi, platformAdminMi } from "../lib/api";
 import UstBar from "../components/UstBar";
 import EkipmanKlasorAgaci from "../components/EkipmanKlasorAgaci";
 import EkipmanAgaciListesi from "../components/EkipmanAgaciListesi";
+import { useKonumOzeti, KategoriCubugu, KonumSayaclari } from "../components/EkipmanKonumOzeti";
 
 function bosForm() {
   return { santral_id: "", ad: "", tip: "", unite_no: "", seri_no: "", uretici: "", kurulum_tarihi: "", konum_notu: "", klasor_id: "" };
+}
+
+function AsamaRozeti({ metin }) {
+  return (
+    <span
+      style={{
+        fontSize: "12px",
+        fontWeight: 600,
+        padding: "3px 10px",
+        borderRadius: "999px",
+        background: "var(--green-soft)",
+        color: "var(--green)",
+      }}
+    >
+      {metin}
+    </span>
+  );
+}
+
+function KartBasligi({ baslik, rozet }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+      <h3 style={{ margin: 0 }}>{baslik}</h3>
+      <AsamaRozeti metin={rozet} />
+    </div>
+  );
 }
 
 export default function EkipmanOlusturSayfasi() {
@@ -22,6 +49,14 @@ export default function EkipmanOlusturSayfasi() {
   const [gonderiliyor, setGonderiliyor] = useState(false);
   const [taslak, setTaslak] = useState(bosForm());
   const [klasorYolu, setKlasorYolu] = useState("");
+  // Seçili klasörün kökten kendisine kadar olan zinciri ({klasor_id, ad}) — üstteki
+  // kategori çubuğunda hangi kategorinin seçili olduğunu göstermek için.
+  const [yolDizisi, setYolDizisi] = useState([]);
+  // Şablondaki gibi: kategori çubuğu hep görünür, ekipman ekleme düzeni tıklanınca
+  // çubuğun ALTINDA açılır/kapanır.
+  const [panelAcik, setPanelAcik] = useState(false);
+  // Kategori eklenince klasör ağacını yeniden çekmek (yeniden kurmak) için.
+  const [agacAnahtari, setAgacAnahtari] = useState(0);
   // Bu oturumda (sayfa açıkken) eklenen ekipmanların kısa listesi ve ad kutusuna
   // odak dönmesi için referans — art arda ekipman eklemeyi kolaylaştırır.
   const [eklenenler, setEklenenler] = useState([]);
@@ -30,6 +65,8 @@ export default function EkipmanOlusturSayfasi() {
   // şablonlar ve karekod eşleşmeleri tipi BİREBİR karşılaştırdığı için yazım
   // farklarını azaltır. Yüklenemezse sessizce boş kalır (serbest yazım yine çalışır).
   const [tipOnerileri, setTipOnerileri] = useState([]);
+
+  const { ozet, hata: ozetHata } = useKonumOzeti(taslak.santral_id, taslak.klasor_id, eklenenler.length + agacAnahtari);
 
   useEffect(() => {
     if (!tokenAl()) {
@@ -70,6 +107,42 @@ export default function EkipmanOlusturSayfasi() {
     };
   }, [taslak.santral_id, eklenenler.length]);
 
+  // Konum seçimi — hem klasör ağacından hem kategori çubuğundan aynı yoldan geçer.
+  async function konumSecildi(k) {
+    setTaslak((t) => ({ ...t, klasor_id: k.klasor_id }));
+    setPanelAcik(true);
+    try {
+      const yol = await istekAt(`/api/v1/klasorler/${k.klasor_id}/yol`);
+      setYolDizisi(yol.veri);
+      setKlasorYolu(yol.veri.map((y) => y.ad).join(" > "));
+    } catch {
+      setYolDizisi([{ klasor_id: k.klasor_id, ad: k.ad }]);
+      setKlasorYolu(k.ad);
+    }
+  }
+
+  // Yeni kategori = santralin köküne yeni klasör (klasör ağacındaki "Yeni Klasör Ekle"
+  // ile aynı uç nokta). Başarılıysa ağaç ve çubuk yeniden çekilir.
+  async function kategoriEkle(ad) {
+    try {
+      await istekAt(`/api/v1/santraller/${taslak.santral_id}/klasorler`, {
+        method: "POST",
+        body: JSON.stringify({ ust_klasor_id: null, ad, periyot_tipi: null }),
+      });
+      setAgacAnahtari((n) => n + 1);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, hata: err.message };
+    }
+  }
+
+  function santralVeKonumuSifirla() {
+    setKlasorYolu("");
+    setYolDizisi([]);
+    setEklenenler([]);
+    setPanelAcik(false);
+  }
+
   async function ekipmanEkle(e) {
     e.preventDefault();
     setHata(null);
@@ -101,6 +174,10 @@ export default function EkipmanOlusturSayfasi() {
     ? (santraller || []).filter((s) => s.isletme_id === seciliHoldingId)
     : santraller;
 
+  const seciliKokId = yolDizisi.length > 0 ? yolDizisi[0].klasor_id : null;
+  const kokEtiketi = klasorYolu ? klasorYolu.split(" > ").pop() : "";
+  const panelEtiketi = taslak.klasor_id ? "Bu konuma ekipman ekle" : "Ekipman ekle";
+
   return (
     <>
       <Head>
@@ -118,18 +195,16 @@ export default function EkipmanOlusturSayfasi() {
           {!santraller && !hata && <div className="yukleniyor">Yükleniyor…</div>}
 
           {santraller && (
-            <form onSubmit={ekipmanEkle} className="yonetimFormu">
+            <div className="yonetimFormu">
               {platformAdmin && (
                 <div className="alan">
                   <label>Holding</label>
                   <select
-                    required
                     value={seciliHoldingId}
                     onChange={(e) => {
                       setSeciliHoldingId(e.target.value);
                       setTaslak({ ...taslak, santral_id: "" });
-                      setKlasorYolu("");
-                      setEklenenler([]);
+                      santralVeKonumuSifirla();
                     }}
                   >
                     <option value="">Seçin…</option>
@@ -144,52 +219,80 @@ export default function EkipmanOlusturSayfasi() {
               )}
 
               {(!platformAdmin || seciliHoldingId) && (
-                <>
-                  <div className="alan">
-                    <label>Santral</label>
-                    <select
-                      required
-                      value={taslak.santral_id}
-                      onChange={(e) => {
-                        setTaslak({ ...taslak, santral_id: e.target.value, klasor_id: "" });
-                        setKlasorYolu("");
-                        setEklenenler([]);
-                      }}
-                    >
-                      <option value="">Seçin…</option>
-                      {gosterilecekSantraller &&
-                        gosterilecekSantraller.map((s) => (
-                          <option key={s.santral_id} value={s.santral_id}>
-                            {s.ad} {s.isletme_adi ? `(${s.isletme_adi})` : ""}
-                          </option>
-                        ))}
-                    </select>
+                <div className="alan" style={{ marginBottom: 0 }}>
+                  <label>Santral</label>
+                  <select
+                    value={taslak.santral_id}
+                    onChange={(e) => {
+                      setTaslak({ ...taslak, santral_id: e.target.value, klasor_id: "" });
+                      santralVeKonumuSifirla();
+                    }}
+                  >
+                    <option value="">Seçin…</option>
+                    {gosterilecekSantraller &&
+                      gosterilecekSantraller.map((s) => (
+                        <option key={s.santral_id} value={s.santral_id}>
+                          {s.ad} {s.isletme_adi ? `(${s.isletme_adi})` : ""}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+
+          {santraller && taslak.santral_id && (
+            <div style={{ marginTop: "14px" }}>
+              <KategoriCubugu
+                kategoriler={ozet ? ozet.kategoriler : []}
+                seciliKokId={seciliKokId}
+                onSec={konumSecildi}
+                onKategoriEkle={kategoriEkle}
+                panelAcik={panelAcik}
+                onPanelToggle={() => setPanelAcik((a) => !a)}
+                panelEtiketi={panelEtiketi}
+              />
+              {ozetHata && (
+                <div className="kutuphaneBosUyari" style={{ marginTop: "8px" }}>
+                  Kategori çubuğu ve sayaçlar yüklenemedi: {ozetHata}
+                </div>
+              )}
+            </div>
+          )}
+
+          {santraller && taslak.santral_id && panelAcik && (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+                gap: "14px",
+                alignItems: "start",
+                marginTop: "14px",
+              }}
+            >
+              <form onSubmit={ekipmanEkle} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                <div className="yonetimFormu" style={{ marginBottom: 0 }}>
+                  <KartBasligi baslik="Ekipman konumu" rozet="Aşama 1 / 4" />
+                  <div className="gorevAlt">Kategori çubuğundan ya da aşağıdaki klasör ağacından konumu seçin.</div>
+                  <KonumSayaclari ozet={ozet} />
+                  <div className="alan" style={{ marginBottom: 0 }}>
+                    <label>
+                      Klasör konumu (isteğe bağlı) — bu ekipmanın klasör ağacındaki yerini seçin.
+                      {klasorYolu && <strong> Seçili: {klasorYolu}</strong>}
+                    </label>
+                    <EkipmanKlasorAgaci
+                      key={agacAnahtari}
+                      santralId={taslak.santral_id}
+                      santralAdi={(gosterilecekSantraller || []).find((s) => s.santral_id === taslak.santral_id)?.ad}
+                      seciliKlasorId={taslak.klasor_id}
+                      klasorEklenebilir
+                      onSecim={konumSecildi}
+                    />
                   </div>
+                </div>
 
-                  {taslak.santral_id && (
-                    <div className="alan">
-                      <label>
-                        Klasör konumu (isteğe bağlı) — bu ekipmanın klasör ağacındaki yerini seçin.
-                        {klasorYolu && <strong> Seçili: {klasorYolu}</strong>}
-                      </label>
-                      <EkipmanKlasorAgaci
-                        santralId={taslak.santral_id}
-                        santralAdi={(gosterilecekSantraller || []).find((s) => s.santral_id === taslak.santral_id)?.ad}
-                        seciliKlasorId={taslak.klasor_id}
-                        klasorEklenebilir
-                        onSecim={async (k) => {
-                          setTaslak((t) => ({ ...t, klasor_id: k.klasor_id }));
-                          try {
-                            const yol = await istekAt(`/api/v1/klasorler/${k.klasor_id}/yol`);
-                            setKlasorYolu(yol.veri.map((y) => y.ad).join(" > "));
-                          } catch {
-                            setKlasorYolu(k.ad);
-                          }
-                        }}
-                      />
-                    </div>
-                  )}
-
+                <div className="yonetimFormu" style={{ marginBottom: 0 }}>
+                  <KartBasligi baslik="Ekipman ekle" rozet="Aşama 2 / 4" />
                   <div className="alan">
                     <label>Ünite No (isteğe bağlı)</label>
                     <input
@@ -264,7 +367,7 @@ export default function EkipmanOlusturSayfasi() {
                     Oluşturduktan sonra konum korunur; hemen yeni bir ekipman ekleyebilirsiniz.
                   </div>
                   {eklenenler.length > 0 && (
-                    <div className="alan" style={{ marginTop: "14px" }}>
+                    <div className="alan" style={{ marginTop: "14px", marginBottom: 0 }}>
                       <label>Bu oturumda eklenenler ({eklenenler.length})</label>
                       {eklenenler.map((eklenen) => (
                         <div className="satirKart" key={eklenen.anahtar}>
@@ -277,19 +380,26 @@ export default function EkipmanOlusturSayfasi() {
                       ))}
                     </div>
                   )}
-                </>
-              )}
-            </form>
-          )}
+                </div>
 
-          {santraller && taslak.santral_id && (
-            <div className="yonetimFormu" style={{ marginTop: "16px" }}>
-              <EkipmanAgaciListesi
-                santralId={taslak.santral_id}
-                klasorId={taslak.klasor_id || ""}
-                kokEtiketi={klasorYolu ? klasorYolu.split(" > ").pop() : ""}
-                yenilemeAnahtari={eklenenler.length}
-              />
+                <div className="yonetimFormu" style={{ marginBottom: 0 }}>
+                  <KartBasligi baslik="Bakım periyodu ve şablon" rozet="Aşama 3–4 / 4" />
+                  <div className="gorevAlt">
+                    Ekipmanı oluşturduktan sonra sağdaki listeden ekipmana tıklayın: mevcut bakım planları açılır.
+                    Yeni bir bakım planı (şablon, periyot, başlangıç tarihi, sorumlu) eklemek için açılan bölümdeki
+                    "+ Bu ekipman için bakım planı oluştur" bağlantısını kullanın.
+                  </div>
+                </div>
+              </form>
+
+              <div className="yonetimFormu" style={{ marginBottom: 0 }}>
+                <EkipmanAgaciListesi
+                  santralId={taslak.santral_id}
+                  klasorId={taslak.klasor_id || ""}
+                  kokEtiketi={kokEtiketi}
+                  yenilemeAnahtari={eklenenler.length}
+                />
+              </div>
             </div>
           )}
         </div>
