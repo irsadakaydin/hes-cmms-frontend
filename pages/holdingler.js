@@ -3,6 +3,7 @@ import { useRouter } from "next/router";
 import Head from "next/head";
 import { istekAt, tokenAl, platformAdminMi } from "../lib/api";
 import UstBar from "../components/UstBar";
+import KaliciSilmePenceresi from "../components/KaliciSilmePenceresi";
 
 function bosForm() {
   return { ad: "", alan_adi: "", ilk_admin_ad_soyad: "", ilk_admin_eposta: "", ilk_admin_sifre: "" };
@@ -32,6 +33,8 @@ export default function HoldinglerSayfasi() {
   const [gonderiliyor, setGonderiliyor] = useState(false);
   const [taslak, setTaslak] = useState(bosForm());
   const [alanAdiElleDegisti, setAlanAdiElleDegisti] = useState(false);
+  // Kalıcı silme penceresi açıkken silinecek holding
+  const [silinecek, setSilinecek] = useState(null);
 
   const verileriYukle = useCallback(async () => {
     try {
@@ -105,22 +108,12 @@ export default function HoldinglerSayfasi() {
     }
   }
 
-  async function holdingSil(holding) {
-    if (
-      !confirm(
-        `"${holding.ad}" holdingini kalıcı olarak silmek istediğinize emin misiniz? Bu işlem geri alınamaz.`
-      )
-    )
-      return;
+  // Holdingi, altındaki tüm santraller ve kayıtlarla birlikte TEK SEFERDE siler;
+  // GM şifresi, açılan pencerede sorulur (KaliciSilmePenceresi).
+  function holdingSil(holding) {
     setHata(null);
     setBilgi(null);
-    try {
-      await istekAt(`/api/v1/isletmeler/${holding.isletme_id}`, { method: "DELETE" });
-      setBilgi("Holding silindi.");
-      await verileriYukle();
-    } catch (err) {
-      setHata(err.message);
-    }
+    setSilinecek(holding);
   }
 
   return (
@@ -233,6 +226,21 @@ export default function HoldinglerSayfasi() {
             ))}
         </div>
       </div>
+
+      {silinecek && (
+        <KaliciSilmePenceresi
+          tur="holding"
+          ad={silinecek.ad}
+          ozetYolu={`/api/v1/isletmeler/${silinecek.isletme_id}/silme-ozeti`}
+          silYolu={`/api/v1/isletmeler/${silinecek.isletme_id}/kalici-sil`}
+          onKapat={() => setSilinecek(null)}
+          onSilindi={(sonuc) => {
+            setSilinecek(null);
+            setBilgi(sonuc.mesaj);
+            verileriYukle();
+          }}
+        />
+      )}
     </>
   );
 }
