@@ -4,6 +4,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { istekAt, tokenAl, yoneticiMi, platformAdminMi, isletmeYoneticisiMi } from "../../lib/api";
 import UstBar from "../../components/UstBar";
+import KaliciSilmePenceresi from "../../components/KaliciSilmePenceresi";
 
 const PERIYOT_ETIKETLERI = {
   GUNLUK: "Günlük",
@@ -31,6 +32,7 @@ export default function SantralDetaySayfasi() {
   const { id } = router.query;
 
   const [santral, setSantral] = useState(null);
+  const [silmePenceresiAcik, setSilmePenceresiAcik] = useState(false);
   const [ekipmanlar, setEkipmanlar] = useState(null);
   const [planlar, setPlanlar] = useState(null);
   const [tumSablonlar, setTumSablonlar] = useState(null);
@@ -208,18 +210,11 @@ export default function SantralDetaySayfasi() {
     }
   }
 
-  async function santralSil() {
-    if (
-      !confirm(`"${santral.ad}" santralini kalıcı olarak silmek istediğinize emin misiniz?`)
-    )
-      return;
+  // Santrali, bağlı tüm ekipman/plan/görev/kayıtlarla birlikte TEK SEFERDE siler;
+  // GM şifresi, açılan pencerede sorulur (KaliciSilmePenceresi).
+  function santralSil() {
     setHata(null);
-    try {
-      await istekAt(`/api/v1/santraller/${id}`, { method: "DELETE" });
-      router.push("/santraller");
-    } catch (err) {
-      setHata(err.message);
-    }
+    setSilmePenceresiAcik(true);
   }
 
   async function planiDurdur(planId) {
@@ -830,6 +825,20 @@ export default function SantralDetaySayfasi() {
             ))}
         </div>
       </div>
+
+      {silmePenceresiAcik && santral && (
+        <KaliciSilmePenceresi
+          tur="santral"
+          ad={santral.ad}
+          ozetYolu={`/api/v1/santraller/${id}/silme-ozeti`}
+          silYolu={`/api/v1/santraller/${id}/kalici-sil`}
+          onKapat={() => setSilmePenceresiAcik(false)}
+          onSilindi={() => {
+            setSilmePenceresiAcik(false);
+            router.push("/santraller");
+          }}
+        />
+      )}
     </>
   );
 }
